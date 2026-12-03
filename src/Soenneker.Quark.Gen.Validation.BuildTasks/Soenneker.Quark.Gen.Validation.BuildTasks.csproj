@@ -16,10 +16,10 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1642" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2368" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1001" />
-        <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1541" />
+        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1643" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2369" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1002" />
+        <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1542" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
     </ItemGroup>
