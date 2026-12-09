@@ -18,8 +18,8 @@
     <ItemGroup>
         <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1646" />
         <PackageReference Include="Soenneker.Utils.File" Version="11.0.2374" />
-        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1004" />
-        <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1548" />
+        <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1005" />
+        <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1549" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
         <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
     </ItemGroup>
