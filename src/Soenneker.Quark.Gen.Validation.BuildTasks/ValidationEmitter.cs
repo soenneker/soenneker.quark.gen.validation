@@ -98,10 +98,17 @@ public sealed class ValidationEmitter
                     var fieldIndex = 0;
                     foreach (IPropertySymbol property in properties) EmitProperty(ref output, type, property, properties, ref fields, ref fieldIndex, ref usesTypedRange, ref usesComparison);
                     output.AppendLine("default: throw new global::System.ArgumentException(\"Unknown public validation property: \" + memberName, nameof(memberName));\n}\n}");
-                    if (properties.Any(property => Attributes(property).Any(IsAsync)))
+                    List<IPropertySymbol>? asyncProperties = null;
+                    foreach (IPropertySymbol property in properties)
+                        if (HasAsync(Attributes(property))) (asyncProperties ??= []).Add(property);
+                    if (asyncProperties is not null)
                     {
                         output.Append("bool global::Soenneker.Quark.IGeneratedQuarkValidation.HasAsyncValidation(string memberName) => memberName is ");
-                        output.Append(string.Join(" or ", properties.Where(property => Attributes(property).Any(IsAsync)).Select(property => Literal(property.Name))));
+                        for (int i = 0; i < asyncProperties.Count; i++)
+                        {
+                            if (i > 0) output.Append(" or ");
+                            output.Append(Literal(asyncProperties[i].Name));
+                        }
                         output.AppendLine(";");
                         output.AppendLine("async global::System.Threading.Tasks.ValueTask global::Soenneker.Quark.IGeneratedQuarkValidation.ValidateFieldAsync(string memberName, global::System.Collections.Generic.ICollection<global::System.ComponentModel.DataAnnotations.ValidationResult> results, global::System.IServiceProvider? serviceProvider, global::System.Threading.CancellationToken cancellationToken) {");
                         output.AppendLine("cancellationToken.ThrowIfCancellationRequested(); switch (memberName) {");
@@ -124,10 +131,17 @@ public sealed class ValidationEmitter
         }
     }
 
+    private bool HasAsync(ImmutableArray<AttributeData> attributes)
+    {
+        foreach (AttributeData attribute in attributes)
+            if (IsAsync(attribute)) return true;
+        return false;
+    }
+
     private bool IsAsync(AttributeData attribute)
     {
         for (INamedTypeSymbol? type = attribute.AttributeClass; type is not null; type = type.BaseType)
-            if (Name(type) == _annotations + "AsyncValidationAttribute") return true;
+            if (type.Name == "AsyncValidationAttribute" && Name(type) == _annotations + "AsyncValidationAttribute") return true;
         return false;
     }
 
@@ -216,21 +230,21 @@ public sealed class ValidationEmitter
         ref PooledStringBuilder fields, ref int fieldIndex, ref bool usesTypedRange, ref bool usesComparison, bool asyncValidation = false)
     {
         ImmutableArray<AttributeData> allAttributes = Attributes(property);
-        List<AttributeData>? attributes = null;
-        foreach (AttributeData attribute in allAttributes)
-            if (IsValidation(attribute) && IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
-        foreach (AttributeData attribute in allAttributes)
-            if (IsValidation(attribute) && !IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
         output.Append("case ");
         output.Append(Literal(property.Name));
         output.AppendLine(": {");
 
-        if (!asyncValidation && allAttributes.Any(IsAsync))
+        if (!asyncValidation && HasAsync(allAttributes))
         {
             output.AppendLine("throw new global::System.InvalidOperationException(\"This field has asynchronous annotations. Use ValidateFieldAsync.\"); }");
             return;
         }
 
+        List<AttributeData>? attributes = null;
+        foreach (AttributeData attribute in allAttributes)
+            if (IsValidation(attribute) && IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
+        foreach (AttributeData attribute in allAttributes)
+            if (IsValidation(attribute) && !IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
         // Match TryValidateProperty: even a field without annotations reads its current getter.
         output.Append("var value = this.@");
         output.Append(property.Name);

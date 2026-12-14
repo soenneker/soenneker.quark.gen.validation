@@ -14,9 +14,14 @@ internal static class DiscoveryRunner
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static async Task Run(string directory)
     {
-        async Task<string[]> Manifest(string name) =>
-            (await File.ReadAllLinesAsync(Path.Combine(directory, name + ".txt")))
-            .Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
+        async Task<string[]> Manifest(string name)
+        {
+            string[] lines = await File.ReadAllLinesAsync(Path.Combine(directory, name + ".txt"));
+            int count = 0;
+            foreach (string line in lines)
+                if (!string.IsNullOrWhiteSpace(line)) lines[count++] = line;
+            return count == lines.Length ? lines : lines[..count];
+        }
 
         var options = new CSharpParseOptions(LanguageVersion.Preview,
             preprocessorSymbols: await Manifest("defines"));

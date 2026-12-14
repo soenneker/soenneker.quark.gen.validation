@@ -12,6 +12,7 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
 {
     private const string FieldType = "global::Microsoft.AspNetCore.Components.Forms.FieldIdentifier";
     private readonly SemanticModel _model;
+    private readonly Dictionary<INamedTypeSymbol, bool> _inputs = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<IMethodSymbol, int[]> _helpers = new(SymbolEqualityComparer.Default);
 
     private static bool IsValueCallback(string? name) => name is "ValueChanged" or "CheckedChanged" or "SelectedValueChanged" or
@@ -21,7 +22,7 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
     private RazorBindingRewriter(SemanticModel model)
     {
         _model = model;
-        foreach (var method in model.SyntaxTree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>())
+        foreach (var method in model.SyntaxTree.GetRoot().DescendantNodes(static node => node is not (BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or FieldDeclarationSyntax)).OfType<MethodDeclarationSyntax>())
             if (method.Parent is ClassDeclarationSyntax { Identifier.ValueText: "TypeInference" } &&
                 method.Body?.Statements.OfType<ExpressionStatementSyntax>().Any(s => IsInputOpen(s.Expression)) == true &&
                 model.GetDeclaredSymbol(method) is { } symbol)
@@ -48,21 +49,27 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
         if (expression is not InvocationExpressionSyntax
             { Expression: MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.ValueText: "OpenComponent" } name } })
             return false;
-        return _model.GetTypeInfo(name.TypeArgumentList.Arguments[0]).Type is INamedTypeSymbol type &&
-            type.AllInterfaces.Any(i => i.ToDisplayString() == "Soenneker.Quark.IValidationFieldBinding");
+        if (_model.GetTypeInfo(name.TypeArgumentList.Arguments[0]).Type is not INamedTypeSymbol type) return false;
+        if (_inputs.TryGetValue(type, out bool input)) return input;
+        return _inputs[type] = type.AllInterfaces.Any(static i => i.Name == "IValidationFieldBinding" &&
+            i.ToDisplayString() == "Soenneker.Quark.IValidationFieldBinding");
     }
 
     private ExpressionSyntax? BoundField(SyntaxNode node)
     {
         if (node is InvocationExpressionSyntax attribute && attribute.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "AddComponentParameter" or "AddAttribute" } &&
             (attribute.ArgumentList.Arguments.Count < 3 || !IsValueCallback(AttributeName(attribute.ArgumentList.Arguments[1].Expression)))) return null;
-        var bindings = node.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>()
-            .Where(i => i.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "CreateInferredEventCallback" })
-            .ToArray();
-        if (bindings.Length == 0) return null;
-        if (bindings.Length > 1)
-            throw new InvalidOperationException("QV004: Multiple bindings on one Quark input require an explicit ValidationField.");
-        ExpressionSyntax value = bindings[0].ArgumentList.Arguments[^1].Expression;
+        InvocationExpressionSyntax? binding = null;
+        foreach (SyntaxNode child in node.DescendantNodesAndSelf())
+        {
+            if (child is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax
+                { Name.Identifier.ValueText: "CreateInferredEventCallback" } } call) continue;
+            if (binding is not null)
+                throw new InvalidOperationException("QV004: Multiple bindings on one Quark input require an explicit ValidationField.");
+            binding = call;
+        }
+        if (binding is null) return null;
+        ExpressionSyntax value = binding.ArgumentList.Arguments[^1].Expression;
         while (value is ParenthesizedExpressionSyntax parentheses) value = parentheses.Expression;
         ISymbol? symbol = _model.GetSymbolInfo(value).Symbol;
         if (symbol is not (IPropertySymbol or IFieldSymbol) || symbol.IsStatic)
@@ -76,13 +83,17 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
     {
+        if (_helpers.Count == 0) return base.VisitInvocationExpression(node);
         var symbol = _model.GetSymbolInfo(node).Symbol as IMethodSymbol;
         ExpressionSyntax? field = null;
         if (symbol is not null && _helpers.TryGetValue(symbol.OriginalDefinition, out var positions))
         {
-            var fields = positions.Select(p => BoundField(node.ArgumentList.Arguments[p].Expression)).Where(f => f is not null).ToArray();
-            if (fields.Length > 1) throw new InvalidOperationException("QV004: Multiple value bindings on one Quark input require an explicit ValidationField.");
-            field = fields.SingleOrDefault();
+            foreach (int position in positions)
+            {
+                if (BoundField(node.ArgumentList.Arguments[position].Expression) is not { } candidate) continue;
+                if (field is not null) throw new InvalidOperationException("QV004: Multiple value bindings on one Quark input require an explicit ValidationField.");
+                field = candidate;
+            }
         }
         var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         return field is null ? rewritten : rewritten.AddArgumentListArguments(SyntaxFactory.Argument(field));
@@ -91,7 +102,7 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitMethodDeclaration(MethodDeclarationSyntax node)
     {
         var rewritten = (MethodDeclarationSyntax)base.VisitMethodDeclaration(node)!;
-        if (_model.GetDeclaredSymbol(node) is not { } symbol || !_helpers.ContainsKey(symbol)) return rewritten;
+        if (_helpers.Count == 0 || _model.GetDeclaredSymbol(node) is not { } symbol || !_helpers.ContainsKey(symbol)) return rewritten;
         return rewritten.AddParameterListParameters(SyntaxFactory.Parameter(SyntaxFactory.Identifier("__quarkValidationField"))
             .WithType(SyntaxFactory.ParseTypeName(FieldType + "?"))
             .WithDefault(SyntaxFactory.EqualsValueClause(SyntaxFactory.LiteralExpression(SyntaxKind.NullLiteralExpression))));
@@ -100,31 +111,39 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitBlock(BlockSyntax node)
     {
         var rewritten = (BlockSyntax)base.VisitBlock(node)!;
-        var statements = new List<StatementSyntax>();
-        var stack = new Stack<(bool Input, string Builder, List<ExpressionSyntax> Attributes)>();
-        bool helper = node.Parent is MethodDeclarationSyntax method && _model.GetDeclaredSymbol(method) is { } symbol && _helpers.ContainsKey(symbol);
+        List<StatementSyntax>? statements = null;
+        Stack<(string Builder, List<InvocationExpressionSyntax>? Attributes)>? stack = null;
+        bool helper = _helpers.Count != 0 && node.Parent is MethodDeclarationSyntax method &&
+            _model.GetDeclaredSymbol(method) is { } symbol && _helpers.ContainsKey(symbol);
         for (int i = 0; i < node.Statements.Count; i++)
         {
             if (node.Statements[i] is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax call } &&
                 call.Expression is MemberAccessExpressionSyntax access)
             {
                 string name = access.Name.Identifier.ValueText;
-                if (name == "OpenComponent") stack.Push((IsInputOpen(call), access.Expression.ToString(), []));
-                else if (stack.TryPeek(out var current) && current.Builder == access.Expression.ToString())
+                if (name == "OpenComponent")
                 {
-                    if (name is "AddComponentParameter" or "AddAttribute") current.Attributes.Add(call);
-                    else if (name == "CloseComponent")
+                    stack ??= new();
+                    stack.Push((BuilderName(access.Expression), IsInputOpen(call) ? [] : null));
+                }
+                else if (name is "AddComponentParameter" or "AddAttribute" or "CloseComponent" &&
+                         stack is not null && stack.TryPeek(out var current) && current.Builder == BuilderName(access.Expression))
+                {
+                    if (name != "CloseComponent") current.Attributes?.Add(call);
+                    else
                     {
                         stack.Pop();
-                        bool explicitField = current.Attributes.OfType<InvocationExpressionSyntax>().Any(a =>
-                            a.ArgumentList.Arguments.Count > 1 && AttributeName(a.ArgumentList.Arguments[1].Expression) == "ValidationField");
-                        if (current.Input && !explicitField)
+                        if (current.Attributes is { } attributes && !attributes.Exists(static a =>
+                                a.ArgumentList.Arguments.Count > 1 && AttributeName(a.ArgumentList.Arguments[1].Expression) == "ValidationField"))
                         {
-                            var fields = helper ? [] : current.Attributes.Select(BoundField).Where(f => f is not null).ToArray();
-                            if (fields.Length > 1) throw new InvalidOperationException("QV004: Multiple bindings on one Quark input require an explicit ValidationField.");
-                            string? field = helper ? "__quarkValidationField" : fields.SingleOrDefault()?.ToString();
+                            string? field = helper ? "__quarkValidationField" : FindField(attributes)?.ToString();
                             if (field is not null)
                             {
+                                if (statements is null)
+                                {
+                                    statements = new List<StatementSyntax>(rewritten.Statements.Count + 1);
+                                    for (int j = 0; j < i; j++) statements.Add(rewritten.Statements[j]);
+                                }
                                 string statement = current.Builder + ".AddComponentParameter(int.MaxValue, \"ValidationField\", " + field + ");";
                                 if (helper) statement = "if (__quarkValidationField.HasValue) " + statement;
                                 statements.Add(SyntaxFactory.ParseStatement(statement).WithLeadingTrivia(SyntaxFactory.ElasticCarriageReturnLineFeed)
@@ -134,9 +153,24 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
                     }
                 }
             }
-            statements.Add(rewritten.Statements[i]);
+            statements?.Add(rewritten.Statements[i]);
         }
-        return rewritten.WithStatements(SyntaxFactory.List(statements));
+        return statements is null ? rewritten : rewritten.WithStatements(SyntaxFactory.List(statements));
+    }
+
+    private static string BuilderName(ExpressionSyntax expression) =>
+        expression is IdentifierNameSyntax identifier ? identifier.Identifier.Text : expression.ToString();
+
+    private ExpressionSyntax? FindField(List<InvocationExpressionSyntax> attributes)
+    {
+        ExpressionSyntax? field = null;
+        foreach (InvocationExpressionSyntax attribute in attributes)
+        {
+            if (BoundField(attribute) is not { } candidate) continue;
+            if (field is not null) throw new InvalidOperationException("QV004: Multiple bindings on one Quark input require an explicit ValidationField.");
+            field = candidate;
+        }
+        return field;
     }
 
     private static string? AttributeName(ExpressionSyntax expression) => expression switch
