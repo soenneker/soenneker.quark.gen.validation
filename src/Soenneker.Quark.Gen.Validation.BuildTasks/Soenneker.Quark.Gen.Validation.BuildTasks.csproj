@@ -17,7 +17,7 @@
 
     <ItemGroup>
         <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1669" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2401" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2402" />
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1019" />
         <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1566" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.12.0]" />
