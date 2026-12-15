@@ -3,13 +3,13 @@
         <OutputType>Exe</OutputType>
         <!-- Launched separately with the consumer SDK's runtime, not loaded by the native executable. -->
         <ShouldBeValidatedAsExecutableReference>false</ShouldBeValidatedAsExecutableReference>
-        <!-- Run on the consumer SDK's compiler runtime, including SDK 10. -->
+        <!-- Run on the consumer SDK's compiler runtime. -->
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
-        <!-- Compile against Roslyn 5.9; runtime assemblies come from the selected SDK. -->
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" PrivateAssets="all" ExcludeAssets="runtime" />
+        <!-- Pin the compile-time baseline to Roslyn 5.12 because the selected SDK supplies the runtime assemblies. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.12.0]" PrivateAssets="all" ExcludeAssets="runtime" />
     </ItemGroup>
 </Project>
