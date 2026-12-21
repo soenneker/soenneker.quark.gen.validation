@@ -289,12 +289,16 @@ public sealed class ValidationEmitter
             {
                 AttributeData attribute = attributes[i];
                 string name = Name(attribute.AttributeClass!);
-                string variable = "attribute" + i;
-                string result = "result" + i;
                 if (name == _annotations + "CompareAttribute" || name == "Soenneker.Quark.QuarkCompareAttribute")
                 {
                     var otherName = attribute.ConstructorArguments[0].Value as string;
-                    IPropertySymbol? other = properties.FirstOrDefault(p => p.Name == otherName);
+                    IPropertySymbol? other = null;
+                    foreach (IPropertySymbol candidate in properties)
+                    {
+                        if (candidate.Name != otherName) continue;
+                        other = candidate;
+                        break;
+                    }
                     if (other is null) throw Error(property, "Compare references an unknown public readable property: " + otherName);
                     usesComparison = true;
                     if (SymbolEqualityComparer.Default.Equals(property.Type, other.Type) && ValidationFastPath.CanCompareWithoutBoxing(property.Type))
@@ -309,13 +313,13 @@ public sealed class ValidationEmitter
 
                     output.AppendLine("{");
                     output.Append("var ");
-                    output.Append(variable);
+                    output.Append("attribute"); output.Append(i);
                     output.Append(" = ");
                     output.Append(Construct(attribute, property, Display(other)));
                     output.AppendLine(";");
 
                     output.Append("results.Add(new global::System.ComponentModel.DataAnnotations.ValidationResult(");
-                    output.Append(variable);
+                    output.Append("attribute"); output.Append(i);
                     output.Append(".FormatErrorMessage(");
                     output.Append(errorDisplay);
                     output.Append("), new[] { memberName }));");
@@ -364,14 +368,14 @@ public sealed class ValidationEmitter
                         }
                         output.Append("var culture"); output.Append(i); output.Append(" = global::System.Globalization.CultureInfo.");
                         output.AppendLine("CurrentCulture;");
-                        output.Append("var "); output.Append(variable); output.Append(" = culture"); output.Append(i);
+                        output.Append("var "); output.Append("attribute"); output.Append(i); output.Append(" = culture"); output.Append(i);
                         output.Append(".IsReadOnly ? "); output.Append(field); output.Append(".GetValue(culture"); output.Append(i);
                         output.Append(", static _ => "); output.Append(factory); output.Append(") : "); output.Append(construction); output.AppendLine(";");
                         if (typedRange)
                         {
                             // Invalid limits must still throw for null values when mutable cultures bypass the cache.
                             output.Append("if (!culture"); output.Append(i); output.Append(".IsReadOnly) ");
-                            output.Append(variable); output.AppendLine(".IsValid(null);");
+                            output.Append("attribute"); output.Append(i); output.AppendLine(".IsValid(null);");
                         }
 
                     }
@@ -387,7 +391,7 @@ public sealed class ValidationEmitter
 
                         }
                         output.Append("var ");
-                        output.Append(variable);
+                        output.Append("attribute"); output.Append(i);
                         output.Append(" = global::System.Threading.LazyInitializer.EnsureInitialized(ref ");
                         output.Append(field);
                         output.Append(", static () => ");
@@ -405,10 +409,10 @@ public sealed class ValidationEmitter
                         {
                             if (nullable) output.Append("!value.HasValue || ");
                             else if (valueType.SpecialType == SpecialType.System_String) output.Append("global::System.String.IsNullOrEmpty(value) || ");
-                            output.Append(variable);
+                            output.Append("attribute"); output.Append(i);
                             output.Append(nullable ? ".IsValidTyped(value.GetValueOrDefault())" : ".IsValidTyped(value)");
                         }
-                        else { output.Append(variable); output.Append(".IsValid(value)"); }
+                        else { output.Append("attribute"); output.Append(i); output.Append(".IsValid(value)"); }
                         output.AppendLine(")) {");
                     }
 
@@ -416,7 +420,7 @@ public sealed class ValidationEmitter
                 else
                 {
                     output.Append("var ");
-                    output.Append(variable);
+                    output.Append("attribute"); output.Append(i);
                     output.Append(" = ");
                     output.Append(construction);
                     output.AppendLine(";");
@@ -424,7 +428,7 @@ public sealed class ValidationEmitter
                 if (cached)
                 {
                     output.Append("results.Add(new global::System.ComponentModel.DataAnnotations.ValidationResult(");
-                    output.Append(variable); output.Append(".FormatErrorMessage("); output.Append(errorDisplay);
+                    output.Append("attribute"); output.Append(i); output.Append(".FormatErrorMessage("); output.Append(errorDisplay);
                     output.Append("), ");
                     output.Append(needsContext ? "context is null ? new[] { memberName } : context.MemberName is null ? global::System.Array.Empty<string>() : new[] { context.MemberName }" : "new[] { memberName }");
                     output.AppendLine("));");
@@ -432,14 +436,14 @@ public sealed class ValidationEmitter
                 }
                 else
                 {
-                    output.Append("var "); output.Append(result); output.Append(" = ");
+                    output.Append("var "); output.Append("result"); output.Append(i); output.Append(" = ");
                     if (asyncValidation && IsAsync(attribute)) output.Append("await ");
-                    output.Append(variable);
+                    output.Append("attribute"); output.Append(i);
                     output.Append(asyncValidation && IsAsync(attribute) ? ".GetValidationResultAsync(value, " : ".GetValidationResult(value, ");
                     output.Append(context);
                     output.AppendLine(asyncValidation && IsAsync(attribute) ? ", cancellationToken);" : ");");
                     if (asyncValidation && IsAsync(attribute)) output.AppendLine("cancellationToken.ThrowIfCancellationRequested();");
-                    output.Append("if ("); output.Append(result); output.Append(" is not null) { results.Add("); output.Append(result);
+                    output.Append("if ("); output.Append("result"); output.Append(i); output.Append(" is not null) { results.Add("); output.Append("result"); output.Append(i);
                     output.Append(");"); output.Append(IsRequired(attribute) ? " return;" : ""); output.AppendLine(" }");
                 }
 
@@ -603,7 +607,15 @@ public sealed class ValidationEmitter
     {
         if (_display.TryGetValue(property, out string? expression)) return expression;
         ImmutableArray<AttributeData> attributes = Attributes(property);
-        AttributeData? display = attributes.FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == _annotations + "DisplayAttribute");
+        AttributeData? display = null;
+        foreach (AttributeData attribute in attributes)
+        {
+            if (attribute.AttributeClass is { Name: "DisplayAttribute" } type && Name(type) == _annotations + "DisplayAttribute")
+            {
+                display = attribute;
+                break;
+            }
+        }
         if (display is not null)
         {
             var name = display.NamedArguments.FirstOrDefault(a => a.Key == "Name").Value.Value as string;
@@ -630,7 +642,13 @@ public sealed class ValidationEmitter
 
     private string Literal(string value)
     {
-        if (!_literals.TryGetValue(value, out string? literal)) _literals.Add(value, literal = SymbolDisplay.FormatLiteral(value, true));
+        if (_literals.TryGetValue(value, out string? literal)) return literal;
+        // Ordinary property names and labels need no C# escaping.
+        ReadOnlySpan<char> text = value;
+        literal = !text.ContainsAnyExceptInRange(' ', '~') && !text.ContainsAny('"', '\\')
+            ? string.Concat("\"", value, "\"")
+            : SymbolDisplay.FormatLiteral(value, true);
+        _literals.Add(value, literal);
         return literal;
     }
 
