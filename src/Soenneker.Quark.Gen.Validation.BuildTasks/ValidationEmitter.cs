@@ -26,6 +26,9 @@ public sealed class ValidationEmitter
     private readonly Dictionary<string, string> _literals = new(StringComparer.Ordinal);
     private readonly Dictionary<IPropertySymbol, string> _display = new(SymbolEqualityComparer.Default);
 
+    // Each emission owns its scratch list and visits one property at a time.
+    private readonly List<AttributeData> _propertyAttributes = [];
+
     private ValidationEmitter() { }
 
     /// <summary>Generates deterministic C# validation source for the supplied compilation.</summary>
@@ -240,17 +243,34 @@ public sealed class ValidationEmitter
             return;
         }
 
-        List<AttributeData>? attributes = null;
+        List<AttributeData> attributes = _propertyAttributes;
+        attributes.Clear();
+        int requiredCount = 0;
+        bool needsContext = false;
         foreach (AttributeData attribute in allAttributes)
-            if (IsValidation(attribute) && IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
-        foreach (AttributeData attribute in allAttributes)
-            if (IsValidation(attribute) && !IsRequired(attribute)) (attributes ??= new List<AttributeData>(allAttributes.Length)).Add(attribute);
+        {
+            if (!IsValidation(attribute))
+                continue;
+
+            if (IsRequired(attribute))
+                attributes.Insert(requiredCount++, attribute);
+            else
+                attributes.Add(attribute);
+
+            if (!needsContext)
+            {
+                string attributeName = Name(attribute.AttributeClass!);
+                needsContext = !CanCache(attribute, attributeName) &&
+                    attributeName is not (_annotations + "CompareAttribute" or "Soenneker.Quark.QuarkCompareAttribute");
+            }
+        }
+
         // Match TryValidateProperty: even a field without annotations reads its current getter.
         output.Append("var value = this.@");
         output.Append(property.Name);
         output.AppendLine(";");
 
-        if (attributes is { Count: > 0 })
+        if (attributes.Count != 0)
         {
             string display = Display(property);
             string displayExpression = display;
@@ -262,7 +282,6 @@ public sealed class ValidationEmitter
                 output.AppendLine("if (global::System.String.IsNullOrEmpty(displayName)) displayName = ((object)this).GetType().Name;");
                 displayExpression = "displayName";
             }
-            bool needsContext = attributes.Any(a => !CanCache(a, Name(a.AttributeClass!)) && Name(a.AttributeClass!) is not (_annotations + "CompareAttribute" or "Soenneker.Quark.QuarkCompareAttribute"));
             if (needsContext) output.AppendLine("global::System.ComponentModel.DataAnnotations.ValidationContext? context = null;");
             string errorDisplay = needsContext ? "(context?.DisplayName ?? " + displayExpression + ")" : displayExpression;
             string? context = needsContext ? "(context ??= new global::System.ComponentModel.DataAnnotations.ValidationContext(this, " + displayExpression + (asyncValidation ? ", serviceProvider, null) { MemberName = " : ", null, null) { MemberName = ") + Literal(property.Name) + " })" : null;
