@@ -16,7 +16,7 @@ public sealed class ValidationEmitter
 {
     private const string _annotations = "System.ComponentModel.DataAnnotations.";
 
-    private readonly Dictionary<IPropertySymbol, ImmutableArray<AttributeData>> _attributes = new(SymbolEqualityComparer.Default);
+    private Dictionary<IPropertySymbol, ImmutableArray<AttributeData>>? _attributes;
     private readonly Dictionary<INamedTypeSymbol, string> _names = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, bool> _validation = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<INamedTypeSymbol, bool> _required = new(SymbolEqualityComparer.Default);
@@ -99,11 +99,11 @@ public sealed class ValidationEmitter
                     fields.Clear();
                     _fields.Clear();
                     var fieldIndex = 0;
-                    foreach (IPropertySymbol property in properties) EmitProperty(ref output, type, property, properties, ref fields, ref fieldIndex, ref usesTypedRange, ref usesComparison);
-                    output.AppendLine("default: throw new global::System.ArgumentException(\"Unknown public validation property: \" + memberName, nameof(memberName));\n}\n}");
                     List<IPropertySymbol>? asyncProperties = null;
                     foreach (IPropertySymbol property in properties)
-                        if (HasAsync(Attributes(property))) (asyncProperties ??= []).Add(property);
+                        if (EmitProperty(ref output, type, property, properties, ref fields, ref fieldIndex, ref usesTypedRange, ref usesComparison))
+                            (asyncProperties ??= []).Add(property);
+                    output.AppendLine("default: throw new global::System.ArgumentException(\"Unknown public validation property: \" + memberName, nameof(memberName));\n}\n}");
                     if (asyncProperties is not null)
                     {
                         output.Append("bool global::Soenneker.Quark.IGeneratedQuarkValidation.HasAsyncValidation(string memberName) => memberName is ");
@@ -178,13 +178,36 @@ public sealed class ValidationEmitter
         // Roslyn already stores the direct attributes; most properties have no override
         // chain and need neither an iterator nor an inheritance deduplication set.
         if (property.OverriddenProperty is null) return property.GetAttributes();
+        _attributes ??= new(SymbolEqualityComparer.Default);
         if (_attributes.TryGetValue(property, out ImmutableArray<AttributeData> result)) return result;
         result = InheritedAttributes(property).ToImmutableArray();
         _attributes.Add(property, result);
         return result;
     }
 
-    private static IEnumerable<AttributeData> InheritedAttributes(IPropertySymbol property)
+    private Dictionary<INamedTypeSymbol, (bool Inherited, bool Multiple)>? _usage;
+
+    private (bool Inherited, bool Multiple) Usage(INamedTypeSymbol type)
+    {
+        _usage ??= new(SymbolEqualityComparer.Default);
+        if (_usage.TryGetValue(type, out var cached)) return cached;
+
+        bool inherited = true, multiple = false;
+        foreach (AttributeData attribute in type.GetAttributes())
+        {
+            if (attribute.AttributeClass is not { Name: "AttributeUsageAttribute" } usage ||
+                Name(usage) != "System.AttributeUsageAttribute") continue;
+            foreach (var argument in attribute.NamedArguments)
+            {
+                if (argument.Key == "Inherited" && argument.Value.Value is false) inherited = false;
+                if (argument.Key == "AllowMultiple" && argument.Value.Value is true) multiple = true;
+            }
+            break;
+        }
+        return _usage[type] = (inherited, multiple);
+    }
+
+    private IEnumerable<AttributeData> InheritedAttributes(IPropertySymbol property)
     {
         var attributes = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         var inherited = false;
@@ -193,10 +216,9 @@ public sealed class ValidationEmitter
             foreach (AttributeData attribute in current.GetAttributes())
             {
                 if (attribute.AttributeClass is null) continue;
-                AttributeData? usage = attribute.AttributeClass.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.AttributeUsageAttribute");
-                if (inherited && usage?.NamedArguments.Any(a => a.Key == "Inherited" && a.Value.Value is false) == true) continue;
-                bool multiple = usage?.NamedArguments.Any(a => a.Key == "AllowMultiple" && a.Value.Value is true) == true;
-                if (attributes.Add(attribute.AttributeClass) || multiple) yield return attribute;
+                var usage = Usage(attribute.AttributeClass);
+                if (inherited && !usage.Inherited) continue;
+                if (attributes.Add(attribute.AttributeClass) || usage.Multiple) yield return attribute;
             }
             inherited = true;
         }
@@ -229,7 +251,8 @@ public sealed class ValidationEmitter
         return result;
     }
 
-    private void EmitProperty(ref PooledStringBuilder output, INamedTypeSymbol model, IPropertySymbol property, IPropertySymbol[] properties,
+    // Return true when the synchronous case delegates validation to ValidateFieldAsync.
+    private bool EmitProperty(ref PooledStringBuilder output, INamedTypeSymbol model, IPropertySymbol property, IPropertySymbol[] properties,
         ref PooledStringBuilder fields, ref int fieldIndex, ref bool usesTypedRange, ref bool usesComparison, bool asyncValidation = false)
     {
         ImmutableArray<AttributeData> allAttributes = Attributes(property);
@@ -240,7 +263,7 @@ public sealed class ValidationEmitter
         if (!asyncValidation && HasAsync(allAttributes))
         {
             output.AppendLine("throw new global::System.InvalidOperationException(\"This field has asynchronous annotations. Use ValidateFieldAsync.\"); }");
-            return;
+            return true;
         }
 
         List<AttributeData> attributes = _propertyAttributes;
@@ -437,12 +460,13 @@ public sealed class ValidationEmitter
                 else
                 {
                     output.Append("var "); output.Append("result"); output.Append(i); output.Append(" = ");
-                    if (asyncValidation && IsAsync(attribute)) output.Append("await ");
+                    bool isAsync = asyncValidation && IsAsync(attribute);
+                    if (isAsync) output.Append("await ");
                     output.Append("attribute"); output.Append(i);
-                    output.Append(asyncValidation && IsAsync(attribute) ? ".GetValidationResultAsync(value, " : ".GetValidationResult(value, ");
+                    output.Append(isAsync ? ".GetValidationResultAsync(value, " : ".GetValidationResult(value, ");
                     output.Append(context);
-                    output.AppendLine(asyncValidation && IsAsync(attribute) ? ", cancellationToken);" : ");");
-                    if (asyncValidation && IsAsync(attribute)) output.AppendLine("cancellationToken.ThrowIfCancellationRequested();");
+                    output.AppendLine(isAsync ? ", cancellationToken);" : ");");
+                    if (isAsync) output.AppendLine("cancellationToken.ThrowIfCancellationRequested();");
                     output.Append("if ("); output.Append("result"); output.Append(i); output.Append(" is not null) { results.Add("); output.Append("result"); output.Append(i);
                     output.Append(");"); output.Append(IsRequired(attribute) ? " return;" : ""); output.AppendLine(" }");
                 }
@@ -451,6 +475,7 @@ public sealed class ValidationEmitter
             }
         }
         output.AppendLine("return; }");
+        return false;
     }
 
     private static bool IsReserved(INamedTypeSymbol model, IPropertySymbol[] properties, string name)
@@ -465,7 +490,8 @@ public sealed class ValidationEmitter
 
     private static bool CanCache(AttributeData attribute, string name)
     {
-        if (attribute.NamedArguments.Any(a => a.Key is "ErrorMessageResourceType" or "ErrorMessageResourceName")) return false;
+        foreach (var argument in attribute.NamedArguments)
+            if (argument.Key is "ErrorMessageResourceType" or "ErrorMessageResourceName") return false;
         if (name is _annotations + "RequiredAttribute" or _annotations + "StringLengthAttribute" or
             _annotations + "MinLengthAttribute" or _annotations + "MaxLengthAttribute" or
             _annotations + "LengthAttribute" or _annotations + "EmailAddressAttribute" or
@@ -618,8 +644,15 @@ public sealed class ValidationEmitter
         }
         if (display is not null)
         {
-            var name = display.NamedArguments.FirstOrDefault(a => a.Key == "Name").Value.Value as string;
-            var resource = display.NamedArguments.FirstOrDefault(a => a.Key == "ResourceType").Value.Value as INamedTypeSymbol;
+            string? name = null;
+            INamedTypeSymbol? resource = null;
+            var arguments = display.NamedArguments;
+            for (int i = arguments.Length - 1; i >= 0; i--)
+            {
+                var argument = arguments[i];
+                if (argument.Key == "Name") name = argument.Value.Value as string;
+                else if (argument.Key == "ResourceType") resource = argument.Value.Value as INamedTypeSymbol;
+            }
             if (name is not null)
             {
                 expression = resource is null ? Literal(name) : Resource(resource, name, property);
