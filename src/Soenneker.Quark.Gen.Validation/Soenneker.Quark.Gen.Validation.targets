@@ -1,14 +1,6 @@
 <Project>
   <PropertyGroup>
-        <!-- Select the SDK host rather than the application's RuntimeIdentifier (for example browser-wasm). -->
-        <ValidationToolRuntimeIdentifier Condition="'$(ValidationToolRuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</ValidationToolRuntimeIdentifier>
-        <_ValidationExecutableName>Soenneker.Quark.Gen.Validation.BuildTasks</_ValidationExecutableName>
-        <_ValidationExecutableName Condition="$([System.String]::Copy('$(ValidationToolRuntimeIdentifier)').StartsWith('win-'))">$(_ValidationExecutableName).exe</_ValidationExecutableName>
-        <_ValidationNativePackagePath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../tools/native/$(ValidationToolRuntimeIdentifier)/$(_ValidationExecutableName)'))</_ValidationNativePackagePath>
-        <_ValidationNativeProjectPath>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../artifacts/native/$(ValidationToolRuntimeIdentifier)/$(_ValidationExecutableName)'))</_ValidationNativeProjectPath>
-        <ValidationBuildTasksExecutablePath Condition="'$(ValidationBuildTasksExecutablePath)' == '' and Exists('$(_ValidationNativePackagePath)')">$(_ValidationNativePackagePath)</ValidationBuildTasksExecutablePath>
-        <ValidationBuildTasksExecutablePath Condition="'$(ValidationBuildTasksExecutablePath)' == ''">$(_ValidationNativeProjectPath)</ValidationBuildTasksExecutablePath>
-
+    <ValidationBuildTasksDllPath Condition="'$(ValidationBuildTasksDllPath)' == '' and '$(ValidationBuildTasksExecutablePath)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../tools/net11.0/Soenneker.Quark.Gen.Validation.BuildTasks.dll'))</ValidationBuildTasksDllPath>
     <ValidationBuildEnabled Condition="'$(ValidationBuildEnabled)' == ''">true</ValidationBuildEnabled>
   </PropertyGroup>
   <Target Name="_PrepareQuarkValidation" DependsOnTargets="ResolveReferences;GenerateMSBuildEditorConfigFile"
@@ -20,6 +12,7 @@
       <!-- MSBuildSDKsPath can point at Visual Studio's SDK resolver directory instead. -->
       <_QuarkValidationSdkDirectory>$([System.IO.Path]::GetFullPath('$(NetCoreRoot)sdk/$(NETCoreSdkVersion)'))</_QuarkValidationSdkDirectory>
     </PropertyGroup>
+    <Error Condition="'$(ValidationBuildTasksDllPath)' != '' and !Exists('$(ValidationBuildTasksDllPath)')" Text="Quark validation generator was not found: $(ValidationBuildTasksDllPath)" />
     <Error Condition="'$(ValidationBuildTasksDllPath)' == '' and !Exists('$(ValidationBuildTasksExecutablePath)')" Text="Quark validation executable was not found: $(ValidationBuildTasksExecutablePath)" />
     <MakeDir Directories="$(_QuarkValidationDirectory)" />
     <ItemGroup>
@@ -37,7 +30,7 @@
     <!-- Manifests also invalidate the cache when inputs are removed or compiler options change. -->
     <ItemGroup>
       <_QuarkValidationInputs Include="@(Compile);@(ReferencePath);@(_RazorAnalyzer);@(AdditionalFiles);@(EditorConfigFiles);$(MSBuildAllProjects);$(MSBuildProjectFullPath);$(_QuarkValidationDirectory)*.txt" />
-      <_QuarkValidationInputs Include="$([System.IO.Path]::GetDirectoryName('$(ValidationBuildTasksExecutablePath)'))/**/*" />
+      <_QuarkValidationInputs Include="$([System.IO.Path]::GetDirectoryName('$(ValidationBuildTasksExecutablePath)'))/**/*" Condition="'$(ValidationBuildTasksDllPath)' == ''" />
       <_QuarkValidationInputs Include="$(ValidationBuildTasksDllPath)" Condition="'$(ValidationBuildTasksDllPath)' != ''" />
       <_QuarkValidationInputs Include="$([System.IO.Path]::GetDirectoryName('$(ValidationBuildTasksDllPath)'))/razor/**/*" Condition="'$(ValidationBuildTasksDllPath)' != ''" />
       <FileWrites Include="$(_QuarkValidationOutput);$(_QuarkValidationDirectory)*.txt;$(_QuarkValidationDirectory)validation.stamp" />

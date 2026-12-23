@@ -12,7 +12,7 @@
 dotnet add package Soenneker.Quark.Gen.Validation
 ```
 
-MSBuild runs the external .NET executable before compilation. It discovers property validation attributes in C# and Razor models and emits implementations of Quark's `IGeneratedQuarkValidation`. No Roslyn analyzer or compiler dependency is added to the application runtime.
+The build machine needs the .NET 11 runtime, included with the .NET 11 SDK. MSBuild runs the portable generator before compilation for applications targeting .NET 10 or later. It discovers property validation attributes in C# and Razor models and emits implementations of Quark's `IGeneratedQuarkValidation`. No Roslyn analyzer or compiler dependency is added to the application runtime.
 
 Models and their containing types must be `partial`. Models with validation attributes are discovered automatically; use `[GenerateQuarkValidation]` for models without attributes. Reference the generator in the project defining each model. Quark Suite forwards the build dependency to consumers.
 

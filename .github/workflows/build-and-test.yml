@@ -20,14 +20,9 @@ env:
   DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
   PipelineEnvironment: true
   NUGET_XMLDOC_MODE: skip
-  ValidationUsePrebuiltNativeTools: 'true'
 
 jobs:
-  native-tools:
-    uses: ./.github/workflows/native-aot.yml
-
   build-and-test:
-    needs: native-tools
     runs-on: ubuntu-latest
 
     steps:
@@ -39,12 +34,6 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.101
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: native-*
-          path: artifacts/native
-          merge-multiple: true
 
       - name: Restore build tasks
         run: dotnet restore src/Soenneker.Quark.Gen.Validation.BuildTasks/Soenneker.Quark.Gen.Validation.BuildTasks.csproj --verbosity minimal

@@ -1,7 +1,7 @@
 name: native-aot
 
 on:
-  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -68,7 +68,7 @@ jobs:
         run: |
           $extension = if ($IsWindows) { ".exe" } else { "" }
           $env:QUARK_NATIVE_TOOL = Join-Path $PWD "artifacts/native/${{ matrix.platform }}-x64/Soenneker.Quark.Gen.Validation.BuildTasks$extension"
-          dotnet test --project test/Soenneker.Quark.Gen.Validation.Tests -c Release -p:ValidationUsePrebuiltNativeTools=true -- --treenode-filter "/*/*/NativeExecutableTests/*"
+          dotnet test --project test/Soenneker.Quark.Gen.Validation.Tests -c Release -- --treenode-filter "/*/*/NativeExecutableTests/*"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:
