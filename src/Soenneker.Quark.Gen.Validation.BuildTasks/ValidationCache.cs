@@ -72,11 +72,11 @@ internal sealed class ValidationCache(string archive, string key, string output,
     {
         try
         {
-            if (!File.Exists(archive)) return false;
+            if (!await files.Exists(archive, token)) return false;
             using ZipArchive zip = ZipFile.OpenRead(archive);
             if (zip.Entries.Count < 2 || zip.Entries[0].FullName != key) return false;
-            Directory.CreateDirectory(razor);
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+            await files.CreateDirectory(razor, token);
+            await files.CreateDirectory(Path.GetDirectoryName(output)!, token);
             string[] paths = new string[zip.Entries.Count - 2];
             for (int i = 0; i < paths.Length; i++)
             {
