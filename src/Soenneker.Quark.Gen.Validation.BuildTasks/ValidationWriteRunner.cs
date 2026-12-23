@@ -30,6 +30,9 @@ public sealed class ValidationWriteRunner(IFileUtil fileUtil, IDirectoryUtil dir
                 : throw new ArgumentException("Missing required " + key);
 
             string outputPath = Path.GetFullPath(Required("--output"));
+            ValidationCache? cache = ValidationCache.Create(map, outputPath, cancellationToken);
+            if (cache is not null && await cache.Restore(fileUtil, cancellationToken).NoSync())
+                return 0;
             List<string> sourcePaths =
                 await fileUtil.ReadAsLines(Required("--sources"), cancellationToken: cancellationToken).NoSync();
             List<string> referencePaths =
@@ -94,15 +97,21 @@ public sealed class ValidationWriteRunner(IFileUtil fileUtil, IDirectoryUtil dir
             {
                 razorOutput = Path.GetFullPath(razorOutput);
                 await directoryUtil.Create(razorOutput, cancellationToken: cancellationToken).NoSync();
-                var generatedPaths = new List<string>();
-                foreach (SyntaxTree tree in compilation.SyntaxTrees.Except(trees))
+                // Each rewriter owns its semantic model. Keep manifest order independent of scheduling.
+                SyntaxTree[] generatedTrees = compilation.SyntaxTrees.Except(trees).ToArray();
+                var generatedPaths = new string[generatedTrees.Length];
+                await Parallel.ForAsync(0, generatedTrees.Length, new ParallelOptions
                 {
-                    string generatedPath = Path.Combine(razorOutput, "Razor-" + generatedPaths.Count + ".g.cs");
-                    string generated = RazorBindingRewriter.Rewrite(compilation, tree).GetText(cancellationToken).ToString();
-                    if (!await GeneratedFile.Matches(generatedPath, generated, fileUtil, cancellationToken).NoSync())
-                        await fileUtil.WriteAtomically(generatedPath, generated, cancellationToken: cancellationToken).NoSync();
-                    generatedPaths.Add(generatedPath);
-                }
+                    MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+                    CancellationToken = cancellationToken
+                }, async (i, token) =>
+                {
+                    string generatedPath = Path.Combine(razorOutput, "Razor-" + i + ".g.cs");
+                    string generated = RazorBindingRewriter.Rewrite(compilation, generatedTrees[i]).GetText(token).ToString();
+                    if (!await GeneratedFile.Matches(generatedPath, generated, fileUtil, token).NoSync())
+                        await fileUtil.WriteAtomically(generatedPath, generated, cancellationToken: token).NoSync();
+                    generatedPaths[i] = generatedPath;
+                }).NoSync();
                 string manifest = string.Join(Environment.NewLine, generatedPaths);
                 string manifestPath = Path.Combine(razorOutput, "sources.txt");
                 if (!await GeneratedFile.Matches(manifestPath, manifest, fileUtil, cancellationToken).NoSync())
@@ -115,6 +124,7 @@ public sealed class ValidationWriteRunner(IFileUtil fileUtil, IDirectoryUtil dir
                                .NoSync();
             if (!await GeneratedFile.Matches(outputPath, output, fileUtil, cancellationToken).NoSync())
                 await fileUtil.WriteAtomically(outputPath, output, cancellationToken: cancellationToken).NoSync();
+            cache?.Save(map, cancellationToken);
             return 0;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -131,7 +141,7 @@ public sealed class ValidationWriteRunner(IFileUtil fileUtil, IDirectoryUtil dir
         {
             if (i + 1 >= args.Length ||
                 args[i] is not ("--sources" or "--references" or "--output" or "--defines" or "--razor"
-                    or "--additional" or "--configs" or "--sdk" or "--razor-output" or "--features") || !map.TryAdd(args[i], args[i + 1]))
+                    or "--additional" or "--configs" or "--sdk" or "--razor-output" or "--features" or "--cache") || !map.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid or duplicate argument: " + args[i]);
         }
 

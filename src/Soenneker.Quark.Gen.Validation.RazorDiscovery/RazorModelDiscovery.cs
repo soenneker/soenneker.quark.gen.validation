@@ -60,9 +60,16 @@ internal static class RazorModelDiscovery
                     configurationFiles.Add(AnalyzerConfig.Parse(SourceText.From(await File.ReadAllTextAsync(path, token)), path));
             }
             var configs = AnalyzerConfigSet.Create(configurationFiles.ToImmutable());
-            var additionalTexts = new List<AdditionalText>(additionalPaths.Length);
-            foreach (string path in additionalPaths)
-                additionalTexts.Add(new RazorAdditionalText(path, SourceText.From(await File.ReadAllTextAsync(path, token))));
+            var additionalTexts = new AdditionalText[additionalPaths.Length];
+            await Parallel.ForAsync(0, additionalPaths.Length, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8),
+                CancellationToken = token
+            }, async (i, cancellationToken) =>
+            {
+                string path = additionalPaths[i];
+                additionalTexts[i] = new RazorAdditionalText(path, SourceText.From(await File.ReadAllTextAsync(path, cancellationToken)));
+            });
             GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, additionalTexts, parseOptions,
                 new RazorAnalyzerOptionsProvider(configs));
             driver = driver.RunGenerators(compilation, token);

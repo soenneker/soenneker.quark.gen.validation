@@ -14,6 +14,8 @@ dotnet add package Soenneker.Quark.Gen.Validation
 
 The build machine needs the .NET 11 runtime, included with the .NET 11 SDK. MSBuild runs the portable generator before compilation for applications targeting .NET 10 or later. It discovers property validation attributes in C# and Razor models and emits implementations of Quark's `IGeneratedQuarkValidation`. No Roslyn analyzer or compiler dependency is added to the application runtime.
 
+Local Debug builds keep one compressed copy of generated C# per output path under the current user's local application data directory in `Soenneker/Quark/Validation`. This lets a clean rebuild reuse matching inputs after deleting `bin` and `obj`. Set `<ValidationCacheEnabled>false</ValidationCacheEnabled>` to disable reuse and storage. To clear saved outputs, remove that cache directory. Release builds and builds with `ContinuousIntegrationBuild=true` skip the cache by default.
+
 Models and their containing types must be `partial`. Models with validation attributes are discovered automatically; use `[GenerateQuarkValidation]` for models without attributes. Reference the generator in the project defining each model. Quark Suite forwards the build dependency to consumers.
 
 ```csharp

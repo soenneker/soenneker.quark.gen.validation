@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <ValidationBuildTasksDllPath Condition="'$(ValidationBuildTasksDllPath)' == '' and '$(ValidationBuildTasksExecutablePath)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../tools/net11.0/Soenneker.Quark.Gen.Validation.BuildTasks.dll'))</ValidationBuildTasksDllPath>
+    <ValidationCacheEnabled Condition="'$(ValidationCacheEnabled)' == '' and '$(Configuration)' == 'Debug' and '$(ContinuousIntegrationBuild)' != 'true'">true</ValidationCacheEnabled>
     <ValidationBuildEnabled Condition="'$(ValidationBuildEnabled)' == ''">true</ValidationBuildEnabled>
   </PropertyGroup>
   <Target Name="_PrepareQuarkValidation" DependsOnTargets="ResolveReferences;GenerateMSBuildEditorConfigFile"
@@ -47,10 +48,16 @@
     <!-- NuGet extraction does not preserve Unix execute permissions. -->
     <Exec Condition="'$(OS)' != 'Windows_NT' and '$(ValidationBuildTasksDllPath)' == ''" Command="chmod +x &quot;$(ValidationBuildTasksExecutablePath)&quot;" />
     <PropertyGroup>
+      <_QuarkValidationCacheArg Condition="'$(ValidationCacheEnabled)' == 'true' and '$(ValidationBuildTasksDllPath)' != ''"> --cache true</_QuarkValidationCacheArg>
       <_QuarkValidationCommand>&quot;$(ValidationBuildTasksExecutablePath)&quot;</_QuarkValidationCommand>
       <_QuarkValidationCommand Condition="'$(ValidationBuildTasksDllPath)' != ''">dotnet &quot;$(ValidationBuildTasksDllPath)&quot;</_QuarkValidationCommand>
     </PropertyGroup>
-    <Exec Command="$(_QuarkValidationCommand) --sdk &quot;$(_QuarkValidationSdkDirectory)&quot; --sources &quot;$(_QuarkValidationDirectory)sources.txt&quot; --references &quot;$(_QuarkValidationDirectory)references.txt&quot; --defines &quot;$(_QuarkValidationDirectory)defines.txt&quot; --features &quot;$(_QuarkValidationDirectory)features.txt&quot; --razor &quot;$(_QuarkValidationDirectory)razor.txt&quot; --additional &quot;$(_QuarkValidationDirectory)additional.txt&quot; --configs &quot;$(_QuarkValidationDirectory)configs.txt&quot; --output &quot;$(_QuarkValidationOutput)&quot; --razor-output &quot;$(_QuarkValidationRazorDirectory)&quot;" />
+    <!-- The SDK compiler uses server GC. Avoid creating a heap per logical CPU on large hosts. -->
+    <ItemGroup>
+      <_QuarkValidationEnvironment Include="DOTNET_PROCESSOR_COUNT=8" Condition="'$(DOTNET_PROCESSOR_COUNT)' == '' and $([System.Environment]::ProcessorCount) &gt; 8" />
+      <_QuarkValidationEnvironment Include="DOTNET_TieredPGO=0" Condition="'$(DOTNET_TieredPGO)' == ''" />
+    </ItemGroup>
+    <Exec EnvironmentVariables="@(_QuarkValidationEnvironment)" Command="$(_QuarkValidationCommand) --sdk &quot;$(_QuarkValidationSdkDirectory)&quot; --sources &quot;$(_QuarkValidationDirectory)sources.txt&quot; --references &quot;$(_QuarkValidationDirectory)references.txt&quot; --defines &quot;$(_QuarkValidationDirectory)defines.txt&quot; --features &quot;$(_QuarkValidationDirectory)features.txt&quot; --razor &quot;$(_QuarkValidationDirectory)razor.txt&quot; --additional &quot;$(_QuarkValidationDirectory)additional.txt&quot; --configs &quot;$(_QuarkValidationDirectory)configs.txt&quot; --output &quot;$(_QuarkValidationOutput)&quot; --razor-output &quot;$(_QuarkValidationRazorDirectory)&quot;$(_QuarkValidationCacheArg)" />
     <Touch Files="$(_QuarkValidationDirectory)validation.stamp" AlwaysCreate="true" />
   </Target>
   <Target Name="GenerateQuarkValidation" BeforeTargets="CoreCompile" DependsOnTargets="_RunQuarkValidation"

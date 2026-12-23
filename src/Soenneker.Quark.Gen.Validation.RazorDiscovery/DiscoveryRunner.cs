@@ -39,11 +39,12 @@ internal static class DiscoveryRunner
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var result = await RazorModelDiscovery.Discover(compilation, await Manifest("razor"),
             await Manifest("additional"), await Manifest("configs"), options, CancellationToken.None);
-        var index = 0;
-        foreach (SyntaxTree tree in result)
+        await Parallel.ForAsync(0, result.Length,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8) },
+            async (i, token) =>
         {
-            await using var writer = new StreamWriter(Path.Combine(directory, "generated-" + index++ + ".cs"));
-            (await tree.GetTextAsync()).Write(writer);
-        }
+            await using var writer = new StreamWriter(Path.Combine(directory, "generated-" + i + ".cs"));
+            (await result[i].GetTextAsync(token)).Write(writer, token);
+        });
     }
 }

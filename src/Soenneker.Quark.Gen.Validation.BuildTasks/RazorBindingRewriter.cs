@@ -40,6 +40,13 @@ public sealed class RazorBindingRewriter : CSharpSyntaxRewriter
     /// <summary>Rewrites one generated Razor tree using the complete consumer compilation.</summary>
     public static SyntaxTree Rewrite(CSharpCompilation compilation, SyntaxTree tree)
     {
+        // Only inferred callbacks and Razor's generic component helpers can produce edits.
+        string source = tree.GetText().ToString();
+        if (!source.Contains("CreateInferredEventCallback", StringComparison.Ordinal) &&
+            !source.Contains("TypeInference", StringComparison.Ordinal) &&
+            !source.Contains("\\u", StringComparison.Ordinal) && !source.Contains("\\U", StringComparison.Ordinal))
+            return tree;
+
         var rewriter = new RazorBindingRewriter(compilation.GetSemanticModel(tree));
         return tree.WithRootAndOptions(rewriter.Visit(tree.GetRoot())!, tree.Options);
     }

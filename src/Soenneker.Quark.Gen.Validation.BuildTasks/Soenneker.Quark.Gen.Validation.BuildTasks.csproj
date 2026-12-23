@@ -7,6 +7,7 @@
         <Features>$(Features);runtime-async=on</Features>
         <IsAotCompatible>true</IsAotCompatible>
         <PublishAot>true</PublishAot>
+        <ServerGarbageCollection>true</ServerGarbageCollection>
         <Nullable>enable</Nullable>
         <IsPackable>false</IsPackable>
         <LangVersion>latest</LangVersion>
