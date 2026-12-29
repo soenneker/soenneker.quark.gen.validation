@@ -17,7 +17,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1681" />
+        <PackageReference Include="Soenneker.Utils.Process" Version="11.0.1682" />
         <PackageReference Include="Soenneker.Utils.File" Version="11.0.2415" />
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1026" />
         <PackageReference Include="Soenneker.Extensions.Enumerable.String" Version="11.0.1581" />
